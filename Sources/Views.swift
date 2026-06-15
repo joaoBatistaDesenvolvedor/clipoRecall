@@ -257,8 +257,34 @@ struct ClipCard: View {
         HStack(spacing: 6) {
             iconButton(systemName: item.pinned ? "pin.fill" : "pin",
                        tint: item.pinned ? .yellow : .secondary) { vm.togglePin(item.id) }
+            iconButton(systemName: "square.and.arrow.up", tint: .secondary) { shareItem() }
             iconButton(systemName: "trash", tint: .secondary) { vm.delete(item.id) }
         }
+    }
+
+    private func shareItem() {
+        var sharingItems: [Any] = []
+        switch item.contentType {
+        case "image":
+            if let data = Data(base64Encoded: item.content),
+               let img = NSImage(data: data) {
+                sharingItems = [img]
+            }
+        case "file":
+            sharingItems = item.content.split(separator: "\n")
+                .map { URL(fileURLWithPath: String($0)) as Any }
+        default:
+            sharingItems = [item.content]
+        }
+        guard !sharingItems.isEmpty,
+              let window = NSApp.keyWindow,
+              let view = window.contentView else { return }
+        let picker = NSSharingServicePicker(items: sharingItems)
+        let mouseLocation = NSEvent.mouseLocation
+        let windowPoint = window.convertPoint(fromScreen: mouseLocation)
+        let viewPoint = view.convert(windowPoint, from: nil)
+        picker.show(relativeTo: NSRect(origin: viewPoint, size: CGSize(width: 1, height: 1)),
+                    of: view, preferredEdge: .minY)
     }
 
     // ── Background ────────────────────────────────────────────────────────────
