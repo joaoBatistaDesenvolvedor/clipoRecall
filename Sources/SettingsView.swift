@@ -23,6 +23,7 @@ final class SettingsWindowController: NSWindowController {
     required init?(coder: NSCoder) { fatalError() }
 
     func show() {
+        window?.level = .floating
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
