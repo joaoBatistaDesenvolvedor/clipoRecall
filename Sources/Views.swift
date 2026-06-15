@@ -19,9 +19,6 @@ struct ClipboardHistoryView: View {
         }
         .frame(width: 440, height: 560)
         .onAppear { vm.load() }
-        .onChange(of: license.isPro) { _, isPro in
-            if isPro { vm.load() }
-        }
     }
 
     // ── Header ────────────────────────────────────────────────────────────────
@@ -108,27 +105,9 @@ struct ClipboardHistoryView: View {
 
     var footer: some View {
         HStack {
-            if license.isPro {
-                HStack(spacing: 4) {
-                    Image(systemName: "star.fill")
-                        .foregroundStyle(.yellow)
-                        .font(.system(size: 10))
-                    Text("Pro · \(vm.items.count) \(vm.items.count == 1 ? "item" : "itens")")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            } else {
-                Button { showUpgrade = true } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "star.circle.fill")
-                            .foregroundStyle(.yellow)
-                        Text("\(vm.items.count)/\(LicenseManager.freeLimit) itens · Obter Pro →")
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.primary)
-                }
-                .buttonStyle(.plain)
-            }
+            Text("\(vm.items.count) \(vm.items.count == 1 ? "item" : "itens")")
+                .font(.caption)
+                .foregroundStyle(.secondary)
 
             Spacer()
 
@@ -141,10 +120,6 @@ struct ClipboardHistoryView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .sheet(isPresented: $showUpgrade) {
-            ProUpgradeView()
-                .environmentObject(license)
-        }
     }
 
     private func closePanel() { AppDelegate.shared?.hidePanel() }
@@ -164,7 +139,6 @@ struct ClipboardHistoryView: View {
 struct ProUpgradeView: View {
     @EnvironmentObject var license: LicenseManager
     @Environment(\.dismiss) var dismiss
-    @State private var priceLabel = "—"
 
     var body: some View {
         VStack(spacing: 0) {
@@ -175,7 +149,7 @@ struct ProUpgradeView: View {
                     .padding(.bottom, 4)
                 Text("ClipRecall Pro")
                     .font(.title2.bold())
-                Text("Desbloqueie todo o potencial")
+                Text("Apoie o app e desbloqueie benefícios")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -185,7 +159,7 @@ struct ProUpgradeView: View {
             VStack(alignment: .leading, spacing: 14) {
                 featureRow("Histórico ilimitado (300 itens)", icon: "clock.fill",      color: .blue)
                 featureRow("Transformações de texto",         icon: "wand.and.stars",  color: .purple)
-                featureRow("Suporte ao desenvolvedor",        icon: "heart.fill",      color: .red)
+                featureRow("Sugira melhorias diretamente",    icon: "lightbulb.fill",  color: .orange)
             }
             .padding(.horizontal, 36)
             .padding(.bottom, 28)
@@ -200,7 +174,7 @@ struct ProUpgradeView: View {
                             Text("Processando…")
                         }
                     } else {
-                        Text("Comprar — \(priceLabel)")
+                        Text("Comprar — R$ 4,99")
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -223,7 +197,6 @@ struct ProUpgradeView: View {
             .padding(.bottom, 24)
         }
         .frame(width: 300)
-        .task { await loadPrice() }
         .onChange(of: license.isPro) { _, isPro in
             if isPro { dismiss() }
         }
@@ -237,12 +210,6 @@ struct ProUpgradeView: View {
                 .frame(width: 24)
             Text(text)
                 .font(.system(size: 13))
-        }
-    }
-
-    private func loadPrice() async {
-        if let product = await license.fetchProduct() {
-            priceLabel = product.displayPrice
         }
     }
 }
@@ -377,7 +344,7 @@ struct ClipCard: View {
             iconButton(systemName: item.pinned ? "pin.fill" : "pin",
                        tint: item.pinned ? .yellow : .secondary) { vm.togglePin(item.id) }
 
-            if license.isPro && item.contentType != "image" {
+            if item.contentType != "image" {
                 iconButton(systemName: "wand.and.stars", tint: .purple) { showTransforms.toggle() }
                     .popover(isPresented: $showTransforms, arrowEdge: .bottom) {
                         TransformPopover(text: item.content, isPresented: $showTransforms)
