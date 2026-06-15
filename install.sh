@@ -51,7 +51,84 @@ PLIST
 
 echo "✅  Instalado."
 
-# ── 4. Lançar ─────────────────────────────────────────────────────────────────
+# ── 4. Assinar com certificado estável (evita TCC resetar a cada rebuild) ─────
+CERT_CN="ClipRecall-Dev"
+# Keychain dedicado — sem diálogos de permissão no import
+SIGN_KC="$HOME/Library/Keychains/cliprecall-signing.keychain-db"
+SIGN_KC_PASS="cliprecall-dev-local"
+
+# Cria o keychain se não existir
+if ! [ -f "$SIGN_KC" ]; then
+    security create-keychain -p "$SIGN_KC_PASS" "$SIGN_KC"
+    security set-keychain-settings "$SIGN_KC"   # sem timeout de lock
+fi
+
+# Garante que está desbloqueado
+security unlock-keychain -p "$SIGN_KC_PASS" "$SIGN_KC" 2>/dev/null || true
+
+# Adiciona à lista de search para o codesign encontrar
+security list-keychains -d user -s "$SIGN_KC" \
+    "$HOME/Library/Keychains/login.keychain-db" 2>/dev/null || true
+
+# Cria o certificado se ainda não estiver no keychain
+if ! security find-certificate -c "$CERT_CN" "$SIGN_KC" &>/dev/null 2>&1; then
+    echo ""
+    echo "🔏  Criando certificado de desenvolvimento (primeira vez)…"
+    TMP=$(mktemp -d)
+
+    cat > "$TMP/req.conf" << 'CONF'
+[req]
+default_bits       = 2048
+prompt             = no
+default_md         = sha256
+distinguished_name = dn
+x509_extensions    = ext
+
+[dn]
+CN = ClipRecall-Dev
+
+[ext]
+basicConstraints   = CA:FALSE
+keyUsage           = critical, digitalSignature
+extendedKeyUsage   = codeSigning
+CONF
+
+    openssl req -x509 -newkey rsa:2048 \
+        -keyout "$TMP/key.pem" -out "$TMP/cert.pem" \
+        -days 3650 -nodes -config "$TMP/req.conf" 2>/dev/null
+
+    openssl pkcs12 -export \
+        -out "$TMP/cert.p12" -inkey "$TMP/key.pem" -in "$TMP/cert.pem" \
+        -passout pass:cliprecall-p12 -name "$CERT_CN" 2>/dev/null
+
+    # Import no keychain dedicado — sem diálogo de GUI
+    security import "$TMP/cert.p12" \
+        -k "$SIGN_KC" -A -T /usr/bin/codesign -P "cliprecall-p12" 2>/dev/null
+
+    # Pré-autoriza codesign sem precisar de diálogo de GUI na assinatura
+    security set-key-partition-list \
+        -S apple-tool:,apple:,codesign: \
+        -s -k "$SIGN_KC_PASS" \
+        "$SIGN_KC" &>/dev/null
+
+    rm -rf "$TMP"
+    echo "✅  Certificado criado."
+fi
+
+echo ""
+echo "🔏  Assinando app…"
+# Garante acesso sem diálogo antes de cada assinatura
+security unlock-keychain -p "$SIGN_KC_PASS" "$SIGN_KC" 2>/dev/null || true
+security set-key-partition-list \
+    -S apple-tool:,apple:,codesign: \
+    -s -k "$SIGN_KC_PASS" \
+    "$SIGN_KC" &>/dev/null || true
+codesign --force --deep --sign "$CERT_CN" \
+    --keychain "$SIGN_KC" \
+    "$APP_BUNDLE" 2>/dev/null \
+    && echo "✅  App assinado — permissões de tela serão mantidas entre atualizações."
+
+# ── 5. Lançar ─────────────────────────────────────────────────────────────────
 echo ""
 kill $(pgrep -x ClipRecall) 2>/dev/null || true
 open "$APP_BUNDLE"
