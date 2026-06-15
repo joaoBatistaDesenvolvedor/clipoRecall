@@ -339,33 +339,132 @@ struct AnnotationEditorView: View {
     @MainActor
     private func exportToClipboard() {
         flushText()
+        guard canvasSize.width > 0, canvasSize.height > 0,
+              let rendered = renderAnnotated() else { return }
 
-        let size = canvasSize
-        let captured = annotations  // snapshot
-        let img = image
-
-        let composite = ZStack {
-            Image(nsImage: img)
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-                .frame(width: size.width, height: size.height)
-                .clipped()
-            Canvas { ctx, _ in
-                for ann in captured { self.draw(ann, in: ctx) }
-            }
-            .frame(width: size.width, height: size.height)
-        }
-        .frame(width: size.width, height: size.height)
-
-        let renderer = ImageRenderer(content: composite)
-        renderer.scale = 2.0
-
-        guard let rendered = renderer.nsImage else { return }
-
+        // 1. Coloca na área de transferência do sistema
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.writeObjects([rendered])
 
+        // 2. Salva direto no histórico (não depende do timer do monitor)
+        if let b64 = compressToBase64(rendered) {
+            Task { await HistoryStore.shared.addItem(content: b64, contentType: "image") }
+        }
+
         onDone()
+    }
+
+    // Renderiza screenshot + anotações via CoreGraphics (confiável fora da árvore SwiftUI)
+    private func renderAnnotated() -> NSImage? {
+        // Tamanho em pixels da imagem original
+        let pixW: Int
+        let pixH: Int
+        if let rep = image.representations.first as? NSBitmapImageRep {
+            pixW = rep.pixelsWide
+            pixH = rep.pixelsHigh
+        } else {
+            pixW = Int(image.size.width)
+            pixH = Int(image.size.height)
+        }
+        guard pixW > 0, pixH > 0 else { return nil }
+
+        let scaleX = CGFloat(pixW) / canvasSize.width
+        let scaleY = CGFloat(pixH) / canvasSize.height
+
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx   = CGContext(data: nil, width: pixW, height: pixH,
+                                    bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+
+        // Desenha screenshot de fundo
+        if let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: pixW, height: pixH))
+        }
+
+        // Transforma para espaço SwiftUI (origem no topo-esquerdo, Y cresce para baixo)
+        ctx.saveGState()
+        ctx.translateBy(x: 0, y: CGFloat(pixH))
+        ctx.scaleBy(x: scaleX, y: -scaleY)
+
+        for ann in annotations { drawAnnotationCG(ann, ctx: ctx) }
+
+        ctx.restoreGState()
+
+        guard let cgImg = ctx.makeImage() else { return nil }
+        return NSImage(cgImage: cgImg, size: NSSize(width: pixW, height: pixH))
+    }
+
+    private func drawAnnotationCG(_ ann: Annotation, ctx: CGContext) {
+        let cgColor = NSColor(ann.color).cgColor
+        ctx.setStrokeColor(cgColor)
+        ctx.setLineWidth(ann.lineWidth)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+
+        switch ann.tool {
+        case .arrow:
+            ctx.beginPath()
+            ctx.move(to: ann.start)
+            ctx.addLine(to: ann.end)
+            let angle   = atan2(ann.end.y - ann.start.y, ann.end.x - ann.start.x)
+            let headLen = max(14, ann.lineWidth * 4)
+            let spread: CGFloat = .pi / 6
+            ctx.move(to: ann.end)
+            ctx.addLine(to: CGPoint(x: ann.end.x - headLen * cos(angle - spread),
+                                    y: ann.end.y - headLen * sin(angle - spread)))
+            ctx.move(to: ann.end)
+            ctx.addLine(to: CGPoint(x: ann.end.x - headLen * cos(angle + spread),
+                                    y: ann.end.y - headLen * sin(angle + spread)))
+            ctx.strokePath()
+
+        case .rectangle:
+            ctx.stroke(CGRect(
+                x: min(ann.start.x, ann.end.x), y: min(ann.start.y, ann.end.y),
+                width: abs(ann.end.x - ann.start.x), height: abs(ann.end.y - ann.start.y)
+            ))
+
+        case .pen:
+            guard ann.points.count > 1 else { return }
+            ctx.beginPath()
+            ctx.move(to: ann.points[0])
+            ann.points.dropFirst().forEach { ctx.addLine(to: $0) }
+            ctx.strokePath()
+
+        case .text:
+            // Desfaz o flip de Y só para o texto (Core Text espera Y crescendo para cima)
+            ctx.saveGState()
+            ctx.translateBy(x: ann.start.x, y: ann.start.y)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.setShadow(offset: CGSize(width: 1, height: -1), blur: 2,
+                          color: CGColor(gray: 0, alpha: 0.5))
+            let line = CTLineCreateWithAttributedString(NSAttributedString(
+                string: ann.text,
+                attributes: [.font: NSFont.boldSystemFont(ofSize: 18),
+                             .foregroundColor: NSColor(ann.color)]
+            ))
+            ctx.textPosition = .zero
+            CTLineDraw(line, ctx)
+            ctx.restoreGState()
+        }
+    }
+
+    private func compressToBase64(_ img: NSImage) -> String? {
+        let maxDim: CGFloat = 1200
+        let size  = img.size
+        let scale = min(maxDim / size.width, maxDim / size.height, 1.0)
+        let newSize = NSSize(width: max(floor(size.width * scale), 1),
+                             height: max(floor(size.height * scale), 1))
+        let thumb = NSImage(size: newSize, flipped: false) { rect in
+            img.draw(in: rect, from: .zero, operation: .copy, fraction: 1)
+            return true
+        }
+        guard let tiff   = thumb.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: tiff),
+              let jpeg   = bitmap.representation(using: .jpeg,
+                               properties: [.compressionFactor: 0.85])
+        else { return nil }
+        return jpeg.base64EncodedString()
     }
 }
