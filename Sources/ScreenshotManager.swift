@@ -9,10 +9,17 @@ final class ScreenshotManager {
 
     func captureInteractive() {
         guard !isCapturing else { return }
+
+        // Verifica permissão de gravação de tela antes de capturar.
+        // CGRequestScreenCaptureAccess: mostra dialog na 1ª vez, abre Ajustes se já negado.
+        guard CGPreflightScreenCaptureAccess() else {
+            CGRequestScreenCaptureAccess()
+            return
+        }
+
         isCapturing = true
         AppDelegate.shared?.hidePanel()
 
-        // Deixa o painel sumir antes de iniciar screencapture
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
             self.runScreencapture()
         }
