@@ -10,8 +10,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let viewModel = ClipboardViewModel()
     private let clipboardMonitor = ClipboardMonitor()
     private var previousApp: NSRunningApplication?
-    private var hotKeyRef: EventHotKeyRef?
-    private var eventHandlerRef: EventHandlerRef?
+    private var hotKeyRef:           EventHotKeyRef?
+    private var screenshotHotKeyRef: EventHotKeyRef?
+    private var eventHandlerRef:     EventHandlerRef?
     private var settingsController: SettingsWindowController?
 
     // ── Lifecycle ─────────────────────────────────────────────────────────────
@@ -56,15 +57,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let selfPtr = Unmanaged.passRetained(self).toOpaque()
         InstallEventHandler(
             GetApplicationEventTarget(),
-            { (_, _, userData) -> OSStatus in
-                guard let ptr = userData else { return OSStatus(eventNotHandledErr) }
+            { (_, event, userData) -> OSStatus in
+                guard let ptr = userData, let event else { return OSStatus(eventNotHandledErr) }
                 let delegate = Unmanaged<AppDelegate>.fromOpaque(ptr).takeUnretainedValue()
-                DispatchQueue.main.async { delegate.togglePanel() }
+                var hkID = EventHotKeyID()
+                GetEventParameter(event, EventParamName(kEventParamDirectObject),
+                                  EventParamType(typeEventHotKeyID), nil,
+                                  MemoryLayout<EventHotKeyID>.size, nil, &hkID)
+                DispatchQueue.main.async {
+                    switch hkID.id {
+                    case 1: delegate.togglePanel()
+                    case 2: ScreenshotManager.shared.captureInteractive()
+                    default: break
+                    }
+                }
                 return noErr
             },
             1, &eventSpec, selfPtr, &eventHandlerRef
         )
         updateHotkey(HotkeyConfig.load())
+        registerScreenshotHotkey()
+    }
+
+    private func registerScreenshotHotkey() {
+        var id = EventHotKeyID(signature: OSType(0x636c6970), id: 2)
+        // kVK_ANSI_S = 0x01, Cmd+Shift
+        RegisterEventHotKey(UInt32(kVK_ANSI_S), UInt32(cmdKey | shiftKey),
+                            id, GetApplicationEventTarget(), OptionBits(0), &screenshotHotKeyRef)
     }
 
     func updateHotkey(_ config: HotkeyConfig) {
