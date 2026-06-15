@@ -26,7 +26,9 @@ final class ClipboardPanel: NSPanel {
         backgroundColor = NSColor.windowBackgroundColor
         hasShadow = true
 
-        let root = ClipboardHistoryView().environmentObject(viewModel)
+        let root = ClipboardHistoryView()
+            .environmentObject(viewModel)
+            .environmentObject(LicenseManager.shared)
         contentView = NSHostingView(rootView: root)
     }
 

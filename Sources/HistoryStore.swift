@@ -92,14 +92,13 @@ actor HistoryStore {
 
     // ── Read ──────────────────────────────────────────────────────────────────
 
-    func fetchHistory() -> [ClipboardItem] {
+    func fetchHistory(limit: Int = 300) -> [ClipboardItem] {
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, """
             SELECT id, content, content_type, created_at, pinned
-            FROM items
-            ORDER BY pinned DESC, id DESC
-            LIMIT 300;
+            FROM items ORDER BY pinned DESC, id DESC LIMIT ?;
         """, -1, &stmt, nil) == SQLITE_OK else { return [] }
+        sqlite3_bind_int(stmt, 1, Int32(limit))
         return rows(from: stmt)
     }
 

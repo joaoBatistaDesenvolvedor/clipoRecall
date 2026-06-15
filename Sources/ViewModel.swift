@@ -18,13 +18,12 @@ final class ClipboardViewModel: ObservableObject {
     // ── Load ──────────────────────────────────────────────────────────────────
 
     func load() {
-        Task {
-            let fetched = await HistoryStore.shared.fetchHistory()
-            await MainActor.run {
-                self.items = fetched
-                if self.selectedId == nil || !self.items.contains(where: { $0.id == self.selectedId }) {
-                    self.selectedId = self.allVisible.first?.id
-                }
+        Task { @MainActor in
+            let limit  = LicenseManager.shared.itemLimit
+            let fetched = await HistoryStore.shared.fetchHistory(limit: limit)
+            self.items = fetched
+            if self.selectedId == nil || !self.items.contains(where: { $0.id == self.selectedId }) {
+                self.selectedId = self.allVisible.first?.id
             }
         }
     }

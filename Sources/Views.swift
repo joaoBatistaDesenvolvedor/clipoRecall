@@ -5,6 +5,8 @@ import AppKit
 
 struct ClipboardHistoryView: View {
     @EnvironmentObject var vm: ClipboardViewModel
+    @EnvironmentObject var license: LicenseManager
+    @State private var showUpgrade = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -17,6 +19,9 @@ struct ClipboardHistoryView: View {
         }
         .frame(width: 440, height: 560)
         .onAppear { vm.load() }
+        .onChange(of: license.isPro) { _, isPro in
+            if isPro { vm.load() }
+        }
     }
 
     // ── Header ────────────────────────────────────────────────────────────────
@@ -103,10 +108,30 @@ struct ClipboardHistoryView: View {
 
     var footer: some View {
         HStack {
-            Text("\(vm.items.count) \(vm.items.count == 1 ? "item" : "itens")")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            if license.isPro {
+                HStack(spacing: 4) {
+                    Image(systemName: "star.fill")
+                        .foregroundStyle(.yellow)
+                        .font(.system(size: 10))
+                    Text("Pro · \(vm.items.count) \(vm.items.count == 1 ? "item" : "itens")")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Button { showUpgrade = true } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "star.circle.fill")
+                            .foregroundStyle(.yellow)
+                        Text("\(vm.items.count)/\(LicenseManager.freeLimit) itens · Obter Pro →")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.primary)
+                }
+                .buttonStyle(.plain)
+            }
+
             Spacer()
+
             Button("Limpar Histórico", role: .destructive) {
                 withAnimation { vm.clearHistory() }
             }
@@ -116,6 +141,10 @@ struct ClipboardHistoryView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
+        .sheet(isPresented: $showUpgrade) {
+            ProUpgradeView()
+                .environmentObject(license)
+        }
     }
 
     private func closePanel() { AppDelegate.shared?.hidePanel() }
@@ -127,6 +156,94 @@ struct ClipboardHistoryView: View {
             Text(subtitle).font(.caption).foregroundStyle(.tertiary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+// ── Pro Upgrade View ──────────────────────────────────────────────────────────
+
+struct ProUpgradeView: View {
+    @EnvironmentObject var license: LicenseManager
+    @Environment(\.dismiss) var dismiss
+    @State private var priceLabel = "—"
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 8) {
+                Image(systemName: "star.circle.fill")
+                    .font(.system(size: 52))
+                    .foregroundStyle(.yellow)
+                    .padding(.bottom, 4)
+                Text("ClipRecall Pro")
+                    .font(.title2.bold())
+                Text("Desbloqueie todo o potencial")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.top, 32)
+            .padding(.bottom, 24)
+
+            VStack(alignment: .leading, spacing: 14) {
+                featureRow("Histórico ilimitado (300 itens)", icon: "clock.fill",      color: .blue)
+                featureRow("Transformações de texto",         icon: "wand.and.stars",  color: .purple)
+                featureRow("Suporte ao desenvolvedor",        icon: "heart.fill",      color: .red)
+            }
+            .padding(.horizontal, 36)
+            .padding(.bottom, 28)
+
+            Button {
+                Task { await license.purchase() }
+            } label: {
+                Group {
+                    if license.isLoading {
+                        HStack(spacing: 8) {
+                            ProgressView().scaleEffect(0.8)
+                            Text("Processando…")
+                        }
+                    } else {
+                        Text("Comprar — \(priceLabel)")
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(license.isLoading)
+            .padding(.horizontal, 32)
+
+            HStack(spacing: 20) {
+                Button("Restaurar compra") {
+                    Task { await license.restoreEntitlements() }
+                }
+                Button("Fechar") { dismiss() }
+            }
+            .buttonStyle(.plain)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.top, 12)
+            .padding(.bottom, 24)
+        }
+        .frame(width: 300)
+        .task { await loadPrice() }
+        .onChange(of: license.isPro) { _, isPro in
+            if isPro { dismiss() }
+        }
+    }
+
+    private func featureRow(_ text: String, icon: String, color: Color) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 15))
+                .foregroundStyle(color)
+                .frame(width: 24)
+            Text(text)
+                .font(.system(size: 13))
+        }
+    }
+
+    private func loadPrice() async {
+        if let product = await license.fetchProduct() {
+            priceLabel = product.displayPrice
+        }
     }
 }
 
@@ -149,7 +266,9 @@ struct SectionLabel: View {
 struct ClipCard: View {
     let item: ClipboardItem
     @EnvironmentObject var vm: ClipboardViewModel
+    @EnvironmentObject var license: LicenseManager
     @State private var isHovered = false
+    @State private var showTransforms = false
 
     private var isSelected: Bool { vm.selectedId == item.id }
 
@@ -257,6 +376,14 @@ struct ClipCard: View {
         HStack(spacing: 6) {
             iconButton(systemName: item.pinned ? "pin.fill" : "pin",
                        tint: item.pinned ? .yellow : .secondary) { vm.togglePin(item.id) }
+
+            if license.isPro && item.contentType != "image" {
+                iconButton(systemName: "wand.and.stars", tint: .purple) { showTransforms.toggle() }
+                    .popover(isPresented: $showTransforms, arrowEdge: .bottom) {
+                        TransformPopover(text: item.content, isPresented: $showTransforms)
+                    }
+            }
+
             iconButton(systemName: "square.and.arrow.up", tint: .secondary) { shareItem() }
             iconButton(systemName: "trash", tint: .secondary) { vm.delete(item.id) }
         }
@@ -327,6 +454,143 @@ struct ClipCard: View {
     }
 }
 
+// ── Transform Popover ─────────────────────────────────────────────────────────
+
+struct TransformPopover: View {
+    let text: String
+    @Binding var isPresented: Bool
+    @State private var feedback: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Transformar texto")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+                .padding(.top, 10)
+                .padding(.bottom, 6)
+
+            Divider()
+
+            ForEach(TextTransform.allCases, id: \.self) { transform in
+                Button { applyTransform(transform) } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: transform.icon)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 16)
+                        Text(transform.label)
+                            .font(.system(size: 13))
+                            .foregroundStyle(.primary)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            if let feedback {
+                Divider()
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    Text(feedback).foregroundStyle(.green)
+                }
+                .font(.system(size: 12))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+            } else {
+                Color.clear.frame(height: 6)
+            }
+        }
+        .frame(width: 220)
+    }
+
+    private func applyTransform(_ transform: TextTransform) {
+        guard let result = transform.apply(to: text) else {
+            feedback = "Não aplicável"
+            return
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(result, forType: .string)
+        feedback = "Copiado!"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            isPresented = false
+            feedback = nil
+        }
+    }
+}
+
+// ── Text Transform ────────────────────────────────────────────────────────────
+
+enum TextTransform: CaseIterable {
+    case upper, lower, capitalize, trim, noNewlines, formatJSON, urlEncode, urlDecode, base64Encode, base64Decode
+
+    var label: String {
+        switch self {
+        case .upper:        return "MAIÚSCULO"
+        case .lower:        return "minúsculo"
+        case .capitalize:   return "Capitalizar Palavras"
+        case .trim:         return "Remover espaços extras"
+        case .noNewlines:   return "Remover quebras de linha"
+        case .formatJSON:   return "Formatar JSON"
+        case .urlEncode:    return "URL Encode"
+        case .urlDecode:    return "URL Decode"
+        case .base64Encode: return "Base64 Encode"
+        case .base64Decode: return "Base64 Decode"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .upper, .lower, .capitalize:   return "textformat"
+        case .trim, .noNewlines:            return "text.alignleft"
+        case .formatJSON:                   return "curlybraces"
+        case .urlEncode, .urlDecode:        return "link"
+        case .base64Encode, .base64Decode:  return "number"
+        }
+    }
+
+    func apply(to text: String) -> String? {
+        switch self {
+        case .upper:
+            return text.uppercased()
+        case .lower:
+            return text.lowercased()
+        case .capitalize:
+            return text.capitalized
+        case .trim:
+            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+                .components(separatedBy: .whitespaces)
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+        case .noNewlines:
+            return text.components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+        case .formatJSON:
+            guard let data = text.data(using: .utf8),
+                  let obj  = try? JSONSerialization.jsonObject(with: data),
+                  let pretty = try? JSONSerialization.data(withJSONObject: obj,
+                                                           options: [.prettyPrinted, .sortedKeys]),
+                  let result = String(data: pretty, encoding: .utf8) else { return nil }
+            return result
+        case .urlEncode:
+            return text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
+        case .urlDecode:
+            return text.removingPercentEncoding
+        case .base64Encode:
+            return text.data(using: .utf8)?.base64EncodedString()
+        case .base64Decode:
+            guard let data = Data(base64Encoded: text, options: .ignoreUnknownCharacters),
+                  let result = String(data: data, encoding: .utf8) else { return nil }
+            return result
+        }
+    }
+}
+
 // ── Relative time ─────────────────────────────────────────────────────────────
 
 private func relativeTime(_ iso: String) -> String {
@@ -339,7 +603,7 @@ private func relativeTime(_ iso: String) -> String {
     }
     guard let date else { return "" }
     let diff = Int(Date().timeIntervalSince(date))
-    if diff < 60  { return "agora" }
+    if diff < 60   { return "agora" }
     if diff < 3600 { return "\(diff / 60)m" }
     if diff < 86400 { return "\(diff / 3600)h" }
     return "\(diff / 86400)d"
