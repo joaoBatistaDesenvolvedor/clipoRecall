@@ -10,17 +10,6 @@ final class ScreenshotManager {
 
     func captureInteractive() {
         guard !isCapturing else { return }
-
-        // Pede permissão agora se ainda não foi concedida
-        if !CGPreflightScreenCaptureAccess() {
-            CGRequestScreenCaptureAccess()
-            // Abre Settings diretamente na aba certa para o usuário ativar
-            NSWorkspace.shared.open(
-                URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!
-            )
-            return
-        }
-
         isCapturing = true
         AppDelegate.shared?.hidePanel()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
