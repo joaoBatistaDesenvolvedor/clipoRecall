@@ -38,6 +38,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let open = NSMenuItem(title: "Abrir Histórico  ⌘⇧V", action: #selector(togglePanel), keyEquivalent: "")
         open.target = self
         menu.addItem(open)
+        let shot = NSMenuItem(title: "Screenshot  ⌘⇧S", action: #selector(triggerScreenshot), keyEquivalent: "")
+        shot.target = self
+        menu.addItem(shot)
         menu.addItem(.separator())
         let settings = NSMenuItem(title: "Configurações…", action: #selector(openSettings), keyEquivalent: ",")
         settings.target = self
@@ -81,9 +84,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func registerScreenshotHotkey() {
         var id = EventHotKeyID(signature: OSType(0x636c6970), id: 2)
-        // kVK_ANSI_S = 0x01, Cmd+Shift
-        RegisterEventHotKey(UInt32(kVK_ANSI_S), UInt32(cmdKey | shiftKey),
-                            id, GetApplicationEventTarget(), OptionBits(0), &screenshotHotKeyRef)
+        let err = RegisterEventHotKey(UInt32(kVK_ANSI_S), UInt32(cmdKey | shiftKey),
+                                      id, GetApplicationEventTarget(), OptionBits(0), &screenshotHotKeyRef)
+        if err != noErr {
+            NSLog("ClipRecall: RegisterEventHotKey ⌘⇧S falhou, erro: %d", err)
+        }
+    }
+
+    @objc func triggerScreenshot() {
+        Task { @MainActor in ScreenshotManager.shared.captureInteractive() }
     }
 
     func updateHotkey(_ config: HotkeyConfig) {
