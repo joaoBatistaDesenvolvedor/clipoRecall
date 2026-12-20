@@ -28,6 +28,12 @@ final class ClipboardMonitor {
 
         let pb = NSPasteboard.general
 
+        // Imagens de screenshot: só a versão final entra (salva pelo editor ao Copiar)
+        if pb.availableType(from: [.tiff, .png]) != nil,
+           pb.isFromClipRecall || MainActor.assumeIsolated({ ScreenshotManager.shared.isCapturing }) {
+            return
+        }
+
         // Files
         if let urls = pb.readObjects(
             forClasses: [NSURL.self],

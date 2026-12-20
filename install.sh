@@ -47,6 +47,7 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << 'PLIST'
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>
+</plist>
 PLIST
 
 echo "✅  Instalado."
@@ -123,7 +124,7 @@ security set-key-partition-list \
     -S apple-tool:,apple:,codesign: \
     -s -k "$SIGN_KC_PASS" \
     "$SIGN_KC" &>/dev/null || true
-codesign --force --deep --sign "$CERT_CN" \
+codesign --force --deep --sign "$CERT_CN" --identifier com.local.cliprecall \
     --keychain "$SIGN_KC" \
     "$APP_BUNDLE" 2>/dev/null \
     && echo "✅  App assinado — permissões de tela serão mantidas entre atualizações."
@@ -131,6 +132,8 @@ codesign --force --deep --sign "$CERT_CN" \
 # ── 5. Lançar ─────────────────────────────────────────────────────────────────
 echo ""
 kill $(pgrep -x ClipRecall) 2>/dev/null || true
+# Espera o processo antigo sair — senão o `open` reativa a instância que está morrendo
+for _ in $(seq 1 30); do pgrep -x ClipRecall >/dev/null || break; sleep 0.1; done
 open "$APP_BUNDLE"
 
 echo ""

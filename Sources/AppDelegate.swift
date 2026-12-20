@@ -11,7 +11,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let clipboardMonitor = ClipboardMonitor()
     private var previousApp: NSRunningApplication?
     private var hotKeyRef:           EventHotKeyRef?
-    private var screenshotHotKeyRef: EventHotKeyRef?
     private var eventHandlerRef:     EventHandlerRef?
     private var settingsController: SettingsWindowController?
 
@@ -24,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel = ClipboardPanel(viewModel: viewModel)
         setupHotkey()
         setupClipboardMonitor()
+        ScreenshotManager.shared.startWatching()
     }
 
     // ── Status Bar ────────────────────────────────────────────────────────────
@@ -38,7 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let open = NSMenuItem(title: "Abrir Histórico  ⌘⇧V", action: #selector(togglePanel), keyEquivalent: "")
         open.target = self
         menu.addItem(open)
-        let shot = NSMenuItem(title: "Screenshot  ⌘⇧S", action: #selector(triggerScreenshot), keyEquivalent: "")
+        let shot = NSMenuItem(title: "Screenshot  ⌃⌘S", action: #selector(triggerScreenshot), keyEquivalent: "")
         shot.target = self
         menu.addItem(shot)
         menu.addItem(.separator())
@@ -70,7 +70,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.async {
                     switch hkID.id {
                     case 1: delegate.togglePanel()
-                    case 2: ScreenshotManager.shared.captureInteractive()
                     default: break
                     }
                 }
@@ -79,16 +78,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             1, &eventSpec, selfPtr, &eventHandlerRef
         )
         updateHotkey(HotkeyConfig.load())
-        registerScreenshotHotkey()
-    }
-
-    private func registerScreenshotHotkey() {
-        var id = EventHotKeyID(signature: OSType(0x636c6970), id: 2)
-        let err = RegisterEventHotKey(UInt32(kVK_ANSI_S), UInt32(cmdKey | shiftKey),
-                                      id, GetApplicationEventTarget(), OptionBits(0), &screenshotHotKeyRef)
-        if err != noErr {
-            NSLog("ClipRecall: RegisterEventHotKey ⌘⇧S falhou, erro: %d", err)
-        }
+        // Screenshot: sem hotkey próprio — usa o atalho nativo ⌃⌘S
+        // ("Copiar imagem da área selecionada"), observado pelo ScreenshotManager.
     }
 
     @objc func triggerScreenshot() {
@@ -128,6 +119,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    var isPanelVisible: Bool { panel?.isVisible ?? false }
+
     func hidePanel() {
         panel?.orderOut(nil)
     }
@@ -152,6 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         default:
             pb.setString(item.content, forType: .string)
         }
+        pb.markAsClipRecall()
 
         hidePanel()
 
@@ -159,7 +153,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
             target?.activate()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                simulateCmdV()
+                // Sem Acessibilidade o ⌘V simulado é descartado — o item fica só no clipboard
+                if EventPermission.ensure() { simulateCmdV() }
             }
         }
     }
