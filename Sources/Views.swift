@@ -59,7 +59,7 @@ struct ClipboardHistoryView: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .onChange(of: vm.searchText) { _, _ in
-                    vm.selectedId = vm.allVisible.first?.id
+                    vm.selectFirst()
                 }
         }
         .padding(.horizontal, 10)
@@ -94,8 +94,10 @@ struct ClipboardHistoryView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 6)
                 }
-                .onChange(of: vm.selectedId) { _, id in
-                    if let id { proxy.scrollTo(id, anchor: .center) }
+                .onChange(of: vm.scrollTarget) { _, id in
+                    // Só navegação por teclado rola a lista; anchor nil = rola o mínimo.
+                    guard let id else { return }
+                    withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
                 }
             }
         }
@@ -254,10 +256,8 @@ struct ClipCard: View {
         .contentShape(Rectangle())
         .onTapGesture { AppDelegate.shared?.performPaste(item: item) }
         .onHover { hovered in
-            withAnimation(.easeInOut(duration: 0.12)) {
-                isHovered = hovered
-                if hovered { vm.selectedId = item.id }
-            }
+            // Hover só destaca — não altera a seleção nem rola a lista.
+            isHovered = hovered
         }
     }
 
@@ -277,7 +277,7 @@ struct ClipCard: View {
 
     private var textPreview: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(item.content)
+            Text(previewText(item.content))
                 .lineLimit(2)
                 .font(.system(size: 13))
                 .foregroundStyle(.primary)
@@ -290,18 +290,7 @@ struct ClipCard: View {
 
     private var imagePreview: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let data = Data(base64Encoded: item.content),
-               let nsImg = NSImage(data: data) {
-                Image(nsImage: nsImg)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: .infinity, maxHeight: 130)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-            } else {
-                Label("Imagem", systemImage: "photo")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-            }
+            ThumbnailView(item: item)
             Text(relativeTime(item.createdAt))
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
@@ -360,8 +349,7 @@ struct ClipCard: View {
         var sharingItems: [Any] = []
         switch item.contentType {
         case "image":
-            if let data = Data(base64Encoded: item.content),
-               let img = NSImage(data: data) {
+            if let img = ThumbnailCache.fullImage(for: item) {
                 sharingItems = [img]
             }
         case "file":
@@ -558,17 +546,116 @@ enum TextTransform: CaseIterable {
     }
 }
 
+// ── Thumbnail ─────────────────────────────────────────────────────────────────
+// Altura fixa (layout estável no LazyVStack) + decodificação fora da main thread.
+
+struct ThumbnailView: View {
+    let item: ClipboardItem
+    @State private var image: NSImage?
+
+    static let height: CGFloat = 110
+
+    init(item: ClipboardItem) {
+        self.item = item
+        _image = State(initialValue: ThumbnailCache.cached(item.id))
+    }
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.04))
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            } else {
+                Image(systemName: "photo")
+                    .font(.system(size: 18))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: Self.height)
+        .task(id: item.id) {
+            guard image == nil else { return }
+            image = await ThumbnailCache.load(item)
+        }
+    }
+}
+
+enum ThumbnailCache {
+    private static let cache: NSCache<NSNumber, NSImage> = {
+        let c = NSCache<NSNumber, NSImage>()
+        c.countLimit = 400
+        return c
+    }()
+
+    static func cached(_ id: Int) -> NSImage? { cache.object(forKey: NSNumber(value: id)) }
+
+    /// Decodifica em background, já reduzido ao tamanho exibido (retina).
+    static func load(_ item: ClipboardItem) async -> NSImage? {
+        if let hit = cached(item.id) { return hit }
+        let id = item.id, content = item.content
+        return await Task.detached(priority: .userInitiated) {
+            decode(id: id, base64: content)
+        }.value
+    }
+
+    /// Pré-aquece o cache após carregar o histórico, para o scroll já encontrar tudo pronto.
+    static func prewarm(_ items: [ClipboardItem]) {
+        let pending = items.filter { $0.contentType == "image" && cached($0.id) == nil }
+            .map { ($0.id, $0.content) }
+        guard !pending.isEmpty else { return }
+        Task.detached(priority: .utility) {
+            for (id, content) in pending { _ = decode(id: id, base64: content) }
+        }
+    }
+
+    /// Imagem completa (para compartilhar), sem cache.
+    static func fullImage(for item: ClipboardItem) -> NSImage? {
+        guard let data = Data(base64Encoded: item.content) else { return nil }
+        return NSImage(data: data)
+    }
+
+    private static func decode(id: Int, base64: String) -> NSImage? {
+        if let hit = cached(id) { return hit }
+        guard let data = Data(base64Encoded: base64),
+              let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: 800,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        let img = NSImage(cgImage: cg, size: NSSize(width: cg.width / 2, height: cg.height / 2))
+        cache.setObject(img, forKey: NSNumber(value: id))
+        return img
+    }
+}
+
+// ── Preview text ──────────────────────────────────────────────────────────────
+// Textos de até centenas de KB: só os primeiros caracteres vão pro layout.
+
+private func previewText(_ s: String) -> String {
+    s.count > 300 ? String(s.prefix(300)) : s
+}
+
 // ── Relative time ─────────────────────────────────────────────────────────────
 
-private func relativeTime(_ iso: String) -> String {
+private let isoFractional: ISO8601DateFormatter = {
     let f = ISO8601DateFormatter()
     f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    var date = f.date(from: iso)
-    if date == nil {
-        f.formatOptions = [.withInternetDateTime]
-        date = f.date(from: iso)
-    }
-    guard let date else { return "" }
+    return f
+}()
+private let isoPlain: ISO8601DateFormatter = {
+    let f = ISO8601DateFormatter()
+    f.formatOptions = [.withInternetDateTime]
+    return f
+}()
+
+private func relativeTime(_ iso: String) -> String {
+    guard let date = isoFractional.date(from: iso) ?? isoPlain.date(from: iso) else { return "" }
     let diff = Int(Date().timeIntervalSince(date))
     if diff < 60   { return "agora" }
     if diff < 3600 { return "\(diff / 60)m" }

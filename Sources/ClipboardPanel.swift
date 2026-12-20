@@ -35,6 +35,31 @@ final class ClipboardPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
+    // ── Keyboard navigation (↑ ↓ Return Esc) ─────────────────────────────────
+    // Intercepta antes do TextField de busca consumir as setas.
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown,
+           event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+            switch event.keyCode {
+            case 125: // ↓
+                viewModel.selectNext(); return
+            case 126: // ↑
+                viewModel.selectPrevious(); return
+            case 36, 76: // Return / Enter
+                if let item = viewModel.selectedItem() {
+                    AppDelegate.shared?.performPaste(item: item)
+                }
+                return
+            case 53: // Esc
+                AppDelegate.shared?.hidePanel(); return
+            default:
+                break
+            }
+        }
+        super.sendEvent(event)
+    }
+
     func showCentered() {
         let screen = NSScreen.main ?? NSScreen.screens[0]
         let sf = screen.visibleFrame

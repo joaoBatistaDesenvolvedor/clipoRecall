@@ -5,6 +5,8 @@ final class ClipboardViewModel: ObservableObject {
     @Published var items: [ClipboardItem] = []
     @Published var searchText: String = ""
     @Published var selectedId: Int?
+    /// Só muda via teclado/reset — a lista rola apenas quando isso muda (hover não rola).
+    @Published var scrollTarget: Int?
 
     var pinnedItems: [ClipboardItem] { filtered.filter(\.pinned) }
     var recentItems: [ClipboardItem] { filtered.filter { !$0.pinned } }
@@ -12,7 +14,8 @@ final class ClipboardViewModel: ObservableObject {
 
     private var filtered: [ClipboardItem] {
         guard !searchText.isEmpty else { return items }
-        return items.filter { $0.content.localizedCaseInsensitiveContains(searchText) }
+        // Imagens são base64 — não faz sentido (e é caro) buscar texto nelas.
+        return items.filter { $0.contentType != "image" && $0.content.localizedCaseInsensitiveContains(searchText) }
     }
 
     // ── Load ──────────────────────────────────────────────────────────────────
@@ -21,8 +24,9 @@ final class ClipboardViewModel: ObservableObject {
         Task { @MainActor in
             let fetched = await HistoryStore.shared.fetchHistory(limit: 300)
             self.items = fetched
+            ThumbnailCache.prewarm(fetched)
             if self.selectedId == nil || !self.items.contains(where: { $0.id == self.selectedId }) {
-                self.selectedId = self.allVisible.first?.id
+                self.selectFirst()
             }
         }
     }
@@ -57,6 +61,11 @@ final class ClipboardViewModel: ObservableObject {
 
     // ── Keyboard navigation ───────────────────────────────────────────────────
 
+    func selectFirst() {
+        selectedId = allVisible.first?.id
+        scrollTarget = selectedId
+    }
+
     func selectNext() {
         let all = allVisible
         guard !all.isEmpty else { return }
@@ -65,6 +74,7 @@ final class ClipboardViewModel: ObservableObject {
         } else {
             selectedId = all.first?.id
         }
+        scrollTarget = selectedId
     }
 
     func selectPrevious() {
@@ -75,6 +85,7 @@ final class ClipboardViewModel: ObservableObject {
         } else {
             selectedId = all.first?.id
         }
+        scrollTarget = selectedId
     }
 
     func selectedItem() -> ClipboardItem? {
